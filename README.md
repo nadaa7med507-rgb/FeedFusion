@@ -16,8 +16,3 @@ SSL_CERT_FILE=/etc/ssl/cert.pem python3 outputs/feedfusion.py
 The Instagram token must have access to the Instagram account configured in `outputs/feedfusion.py`. The Threads token determines which Threads account the app reads.
 
 Click **Refresh posts** to fetch updates from both accounts. The app creates `work/feedfusion.sqlite3` automatically. Press **Control+C** to stop the server.
-
-## Project documents
-
-- [Team guide](outputs/FeedFusion_Team_Guide.pdf)
-- [NETW903 project report](outputs/FeedFusion_NETW903_Report.pdf)
