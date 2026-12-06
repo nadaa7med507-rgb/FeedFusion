@@ -13,34 +13,72 @@ from urllib.request import Request, urlopen
 from check_instagram import render_feed
 
 
-def fetch_posts(endpoint, token, fields):
-    query = urlencode({"fields": fields, "limit": 20})
+def fetch_json(endpoint, token, **params):
+    query = urlencode(params)
     request = Request(f"{endpoint}?{query}", headers={"Authorization": f"Bearer {token}"})
     with urlopen(request, timeout=12) as response:
-        return json.load(response)["data"]
+        return json.load(response)
+
+
+def missing_post_ids(db, platform, endpoint, token, page, recent_ids):
+    saved = db.execute(
+        "SELECT id, json_extract(body, '$.username') FROM posts WHERE platform = ?",
+        (platform,),
+    )
+    candidates = {post_id: username for post_id, username in saved if username and post_id not in recent_ids}
+    if not candidates:
+        return []
+
+    # Verify the source account before reconciling rows saved by an earlier session.
+    profile = fetch_json(endpoint.rsplit("/", 1)[0], token, fields="username")
+    username = profile["username"].casefold()
+    missing = {post_id for post_id, owner in candidates.items() if owner.casefold() == username}
+
+    seen_cursors = set()
+    while missing and (paging := page.get("paging", {})).get("next"):
+        cursor = paging["cursors"]["after"]
+        if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+            raise ValueError("Invalid pagination cursor")
+        seen_cursors.add(cursor)
+        page = fetch_json(endpoint, token, fields="id", limit=20, after=cursor)
+        if not isinstance(page["data"], list):
+            raise ValueError("Invalid posts page")
+        missing.difference_update(post["id"] for post in page["data"])
+    return sorted(missing)
 
 
 def refresh(db, sources):
     messages = []
     for platform, endpoint, token, fields in sources:
         try:
-            posts = fetch_posts(endpoint, token, fields)
+            page = fetch_json(endpoint, token, fields=fields, limit=20)
+            posts = page["data"]
+            if not isinstance(posts, list):
+                raise ValueError("Invalid posts page")
             records = []
             for post in posts:
                 datetime.fromisoformat(post["timestamp"])
                 records.append((platform, post["id"], json.dumps({**post, "platform": platform})))
+            removed = missing_post_ids(db, platform, endpoint, token, page, {record[1] for record in records})
             with db:
                 db.executemany(
                     "INSERT INTO posts VALUES (?, ?, ?) "
                     "ON CONFLICT(platform, id) DO UPDATE SET body = excluded.body",
                     records,
                 )
+                db.executemany(
+                    "DELETE FROM posts WHERE platform = ? AND id = ?",
+                    ((platform, post_id) for post_id in removed),
+                )
         except HTTPError as error:
             messages.append(f"{platform} refresh failed (HTTP {error.code}). Showing saved posts.")
-        except (URLError, TimeoutError, ValueError, KeyError, TypeError, sqlite3.Error):
+        except (URLError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
             messages.append(f"{platform} refresh failed. Showing saved posts.")
         else:
-            messages.append(f"{platform} refreshed · {len(records)} recent posts.")
+            message = f"{platform} refreshed · {len(records)} recent posts."
+            if removed:
+                message += f" Removed {len(removed)} unavailable posts."
+            messages.append(message)
     return messages
 
 
