@@ -1,8 +1,15 @@
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-const httpsUrl = value => typeof value === 'string' && /^https:\/\//i.test(value) ? escape(value) : ''
+const escape = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        char
+      ],
+  );
+const httpsUrl = (value) =>
+  typeof value === "string" && /^https:\/\//i.test(value) ? escape(value) : "";
 
-export function page(content, title = 'FeedFusion') {
+export function page(content, title = "FeedFusion") {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)} · FeedFusion</title>
@@ -31,78 +38,130 @@ article p { white-space:pre-wrap; color:var(--text); margin-top:.75rem; }
 article img, article video { display:block; width:100%; max-height:32rem; object-fit:contain; background:#0d0b13; border-radius:.55rem; margin:.75rem 0; }
 time,.status { color:var(--muted); font-size:.875rem; }
 .tag { font-size:.825rem; color:var(--accent); }
-.filters { display:flex; align-items:end; flex-wrap:wrap; gap:.6rem; }
-.filters label { flex:1 1 8rem; margin:0; }
-</style></head><body><main><header><a href="/">FeedFusion</a></header>${content}</main></body></html>`
+.filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 1rem;
+}
+
+.filters label {
+  min-width: 0;
+  margin: 0;
+}
+
+.filters input,
+.filters select {
+  width: 100%;
+  min-width: 0;
+}
+
+.filters button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+@media (max-width: 600px) {
+  .filters {
+    grid-template-columns: 1fr;
+  }
+
+  .filters button {
+    grid-column: auto;
+    width: 100%;
+  }
+}
+</style></head><body><main><header><a href="/">FeedFusion</a></header>${content}</main></body></html>`;
 }
 
 export function signIn(message) {
-  return page(`<h1>Your social feeds</h1><p>Sign in to FeedFusion or create a local account.</p>
-    ${message ? `<p role="alert">${escape(message)}</p>` : ''}
+  return page(
+    `<h1>Your social feeds</h1><p>Sign in to FeedFusion or create a local account.</p>
+    ${message ? `<p role="alert">${escape(message)}</p>` : ""}
     <form class="panel" method="post" action="/login">
       <label>Username <input name="username" autocomplete="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\\-]{3,32}" required></label>
       <label>Password <input type="password" name="password" autocomplete="current-password" minlength="10" maxlength="128" required></label>
       <div class="actions"><button>Sign in</button><button class="secondary" formaction="/register">Create account</button></div>
-    </form>`, 'Sign in')
+    </form>`,
+    "Sign in",
+  );
 }
 
 export function connections(session, server, notice) {
-  const { Mastodon, Bluesky } = session.connections
-  return page(`<h1>Connect your accounts</h1><p>Signed in as ${escape(session.username)}</p>
-    ${notice ? `<p role="alert">${escape(notice)}</p>` : ''}
+  const { Mastodon, Bluesky } = session.connections;
+  return page(
+    `<h1>Connect your accounts</h1><p>Signed in as ${escape(session.username)}</p>
+    ${notice ? `<p role="alert">${escape(notice)}</p>` : ""}
     <section class="panel"><h2>Mastodon</h2>
-      <p>${Mastodon ? 'Connected as @' + escape(Mastodon.label) + ' on ' + escape(server) : 'Sign in on ' + escape(server) + ' to connect your home timeline.'}</p>
-      <form method="post" action="/connect/mastodon"><button>${Mastodon ? 'Reconnect Mastodon' : 'Connect Mastodon'}</button></form>
+      <p>${Mastodon ? "Connected as @" + escape(Mastodon.label) + " on " + escape(server) : "Sign in on " + escape(server) + " to connect your home timeline."}</p>
+      <form method="post" action="/connect/mastodon"><button>${Mastodon ? "Reconnect Mastodon" : "Connect Mastodon"}</button></form>
     </section>
     <section class="panel"><h2>Bluesky</h2>
-      ${Bluesky ? `<p>Connected as @${escape(Bluesky.label)}</p>` : ''}
+      ${Bluesky ? `<p>Connected as @${escape(Bluesky.label)}</p>` : ""}
       <form method="post" action="/connect/bluesky">
         <label>Bluesky handle <input name="handle" autocomplete="off" placeholder="name.bsky.social" required maxlength="253"></label>
-        <button>${Bluesky ? 'Reconnect Bluesky' : 'Connect Bluesky'}</button>
+        <button>${Bluesky ? "Reconnect Bluesky" : "Connect Bluesky"}</button>
       </form>
     </section>
     <div class="actions"><a class="button" href="/feed">View following feed</a>
       <form action="/logout" method="post"><button class="secondary">Sign out</button></form>
-    </div>`, 'Connections')
+    </div>`,
+    "Connections",
+  );
 }
 
 export function timeline(posts, messages) {
-  const authors = [...new Set(posts.map(post => post.author))].sort()
-  let hasVideo = false
-  const cards = posts.map(post => {
-    const link = httpsUrl(post.url)
-    const date = new Date(post.date)
-    const media = post.media.map(item => {
-      const url = httpsUrl(item.url)
-      if (!url) return ''
-      if (item.type === 'image') return `<img src="${url}" alt="${escape(item.alt || '')}" loading="lazy">`
-      // Bluesky videos are HLS playlists (.m3u8): the script below plays them. Other videos use src directly.
-      const hls = /\.m3u8(\?|$)/i.test(item.url)
-      const poster = httpsUrl(item.thumb)
-      hasVideo = hasVideo || hls
-      return `<div class="video"><video ${hls ? 'data-hls' : 'src'}="${url}"${poster ? ` poster="${poster}"` : ''} aria-label="${escape(item.alt || 'Video')}" controls playsinline preload="metadata"></video>
-        ${link ? `<a class="video-fallback" href="${link}" rel="noreferrer" hidden>This video can't play here. Watch it on ${escape(post.provider)}</a><small class="video-reason" hidden></small>` : ''}</div>`
-    }).join('')
-    const caption = post.encoded ? escape(post.text).replace(/&amp;(#\d+|#x[\da-fA-F]+|[a-zA-Z]+);/g, '&$1;') : escape(post.text)
-    return `<article data-provider="${escape(post.provider)}" data-author="${escape(post.author)}" data-date="${date.toISOString().slice(0, 10)}">
+  const authors = [...new Set(posts.map((post) => post.author))].sort();
+  let hasVideo = false;
+  const cards = posts
+    .map((post) => {
+      const link = httpsUrl(post.url);
+      const date = new Date(post.date);
+      const media = post.media
+        .map((item) => {
+          const url = httpsUrl(item.url);
+          if (!url) return "";
+          if (item.type === "image")
+            return `<img src="${url}" alt="${escape(item.alt || "")}" loading="lazy">`;
+          // Bluesky videos are HLS playlists (.m3u8): the script below plays them. Other videos use src directly.
+          const hls = /\.m3u8(\?|$)/i.test(item.url);
+          const poster = httpsUrl(item.thumb);
+          hasVideo = hasVideo || hls;
+          return `<div class="video"><video ${hls ? "data-hls" : "src"}="${url}"${poster ? ` poster="${poster}"` : ""} aria-label="${escape(item.alt || "Video")}" controls playsinline preload="metadata"></video>
+        ${link ? `<a class="video-fallback" href="${link}" rel="noreferrer" hidden>This video can't play here. Watch it on ${escape(post.provider)}</a><small class="video-reason" hidden></small>` : ""}</div>`;
+        })
+        .join("");
+      const caption = post.encoded
+        ? escape(post.text).replace(
+            /&amp;(#\d+|#x[\da-fA-F]+|[a-zA-Z]+);/g,
+            "&$1;",
+          )
+        : escape(post.text);
+      return `<article data-provider="${escape(post.provider)}" data-author="${escape(post.author)}" data-date="${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}">
       <header><strong>@${escape(post.author)}</strong><span class="tag">${escape(post.provider)}</span></header>
       <time datetime="${date.toISOString()}">${escape(date.toLocaleString())}</time>
-      ${caption ? '<p>' + caption + '</p>' : ''}${media}
-      ${link ? `<a href="${link}" rel="noreferrer">Open on ${escape(post.provider)}</a>` : ''}
-    </article>`
-  }).join('')
-  return page(`<h1>Following feed</h1><div class="actions">
+      ${caption ? "<p>" + caption + "</p>" : ""}${media}
+      ${link ? `<a href="${link}" rel="noreferrer">Open on ${escape(post.provider)}</a>` : ""}
+    </article>`;
+    })
+    .join("");
+  return page(
+    `<h1>Following feed</h1><div class="actions">
     <form action="/refresh" method="post"><button>Refresh posts</button></form>
     <a class="button secondary" href="/connections">Manage connections</a></div>
-    ${Object.values(messages).map(message => `<p class="status" role="status">${escape(message)}</p>`).join('')}
+    ${Object.values(messages)
+      .map(
+        (message) => `<p class="status" role="status">${escape(message)}</p>`,
+      )
+      .join("")}
     <form id="filters" class="panel filters">
-      <label>Date (UTC) <input id="date" type="date"></label>
-      <label>Author <select id="author"><option value="">All authors</option>${authors.map(author => `<option value="${escape(author)}">@${escape(author)}</option>`).join('')}</select></label>
+      <label>Date <input id="date" type="date"></label>
+      <label>Author <select id="author"><option value="">All authors</option>${authors.map((author) => `<option value="${escape(author)}">@${escape(author)}</option>`).join("")}</select></label>
       <label>Platform <select id="provider"><option value="">Both platforms</option><option>Mastodon</option><option>Bluesky</option></select></label>
       <button type="reset" class="secondary">Clear filters</button>
     </form>
-    <section aria-label="Posts">${cards}</section><p id="empty" ${posts.length ? 'hidden' : ''}>No posts to display.</p>
-    ${hasVideo ? '<script src="/hls.js"></script>' : ''}
+    <section aria-label="Posts">${cards}</section><p id="empty" ${posts.length ? "hidden" : ""}>No posts to display.</p>
+    ${hasVideo ? '<script src="/hls.js"></script>' : ""}
     <script>
     const filters = document.getElementById('filters');
     const cards = [...document.querySelectorAll('article')];
@@ -149,5 +208,7 @@ export function timeline(posts, messages) {
         });
       } else playNatively('hls.js is not available');
     }
-    </script>`, 'Following feed')
+    </script>`,
+    "Following feed",
+  );
 }
