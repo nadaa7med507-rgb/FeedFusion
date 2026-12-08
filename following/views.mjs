@@ -26,6 +26,8 @@ a { color:var(--accent); } article { border-top:3px solid #aa9afb; overflow-wrap
 article[data-provider="Bluesky"] { border-top-color:#8bd1ff; }
 article header { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.5rem; margin:0; }
 article p { white-space:pre-wrap; color:var(--text); margin-top:.75rem; }
+.video-reason { display:block; color:var(--muted); font-size:.8rem; margin:-.5rem 0 .75rem; }
+.video-fallback { display:block; padding:.75rem; margin:.75rem 0; border:1px dashed var(--line); border-radius:.55rem; }
 article img, article video { display:block; width:100%; max-height:32rem; object-fit:contain; background:#0d0b13; border-radius:.55rem; margin:.75rem 0; }
 time,.status { color:var(--muted); font-size:.875rem; }
 .tag { font-size:.825rem; color:var(--accent); }
@@ -59,22 +61,27 @@ export function connections(session, server, notice) {
         <button>${Bluesky ? 'Reconnect Bluesky' : 'Connect Bluesky'}</button>
       </form>
     </section>
-    <div class="actions">${Mastodon || Bluesky ? '<a class="button" href="/feed">View following feed</a>' : ''}
+    <div class="actions"><a class="button" href="/feed">View following feed</a>
       <form action="/logout" method="post"><button class="secondary">Sign out</button></form>
     </div>`, 'Connections')
 }
 
 export function timeline(posts, messages) {
   const authors = [...new Set(posts.map(post => post.author))].sort()
+  let hasVideo = false
   const cards = posts.map(post => {
     const link = httpsUrl(post.url)
     const date = new Date(post.date)
     const media = post.media.map(item => {
       const url = httpsUrl(item.url)
       if (!url) return ''
-      return item.type === 'image'
-        ? `<img src="${url}" alt="${escape(item.alt || '')}" loading="lazy">`
-        : `<video src="${url}" aria-label="${escape(item.alt || 'Video')}" controls playsinline preload="metadata"></video>`
+      if (item.type === 'image') return `<img src="${url}" alt="${escape(item.alt || '')}" loading="lazy">`
+      // Bluesky videos are HLS playlists (.m3u8): the script below plays them. Other videos use src directly.
+      const hls = /\.m3u8(\?|$)/i.test(item.url)
+      const poster = httpsUrl(item.thumb)
+      hasVideo = hasVideo || hls
+      return `<div class="video"><video ${hls ? 'data-hls' : 'src'}="${url}"${poster ? ` poster="${poster}"` : ''} aria-label="${escape(item.alt || 'Video')}" controls playsinline preload="metadata"></video>
+        ${link ? `<a class="video-fallback" href="${link}" rel="noreferrer" hidden>This video can't play here. Watch it on ${escape(post.provider)}</a><small class="video-reason" hidden></small>` : ''}</div>`
     }).join('')
     const caption = post.encoded ? escape(post.text).replace(/&amp;(#\d+|#x[\da-fA-F]+|[a-zA-Z]+);/g, '&$1;') : escape(post.text)
     return `<article data-provider="${escape(post.provider)}" data-author="${escape(post.author)}" data-date="${date.toISOString().slice(0, 10)}">
@@ -95,6 +102,7 @@ export function timeline(posts, messages) {
       <button type="reset" class="secondary">Clear filters</button>
     </form>
     <section aria-label="Posts">${cards}</section><p id="empty" ${posts.length ? 'hidden' : ''}>No posts to display.</p>
+    ${hasVideo ? '<script src="/hls.js"></script>' : ''}
     <script>
     const filters = document.getElementById('filters');
     const cards = [...document.querySelectorAll('article')];
@@ -106,5 +114,40 @@ export function timeline(posts, messages) {
     filters.addEventListener('submit', event => event.preventDefault());
     filters.addEventListener('input', filter);
     filters.addEventListener('reset', () => requestAnimationFrame(filter));
+    // Videos: play them, or show a link to the original post (and the reason) if that is not possible.
+    for (const box of document.querySelectorAll('.video')) {
+      const video = box.querySelector('video');
+      const fallback = box.querySelector('.video-fallback');
+      const reasonLine = box.querySelector('.video-reason');
+      const source = video.dataset.hls || video.src;
+      const fail = reason => {
+        console.warn('FeedFusion: video cannot play', source, reason);
+        video.hidden = true;
+        if (fallback) fallback.hidden = false;
+        if (reasonLine) { reasonLine.textContent = 'Reason: ' + reason; reasonLine.hidden = false; }
+      };
+      if (!video.dataset.hls) {  // a normal video file
+        video.addEventListener('error', () => fail('video error ' + (video.error && video.error.code)));
+        continue;
+      }
+      // Last resort: the browser's own HLS support (Safari has it, other browsers may).
+      const playNatively = reason => {
+        if (!video.canPlayType('application/vnd.apple.mpegurl')) return fail(reason);
+        video.addEventListener('error', () => fail(reason + '; native playback error ' + (video.error && video.error.code)), { once: true });
+        video.src = source;
+      };
+      if (window.Hls && Hls.isSupported()) {
+        const player = new Hls({ autoStartLoad: false });
+        player.loadSource(source);
+        player.attachMedia(video);
+        video.addEventListener('play', () => player.startLoad(), { once: true });  // download only when played
+        player.on(Hls.Events.ERROR, (event, data) => {
+          if (!data.fatal) return;
+          const code = data.response && data.response.code;
+          player.destroy();
+          playNatively(data.details + (code ? ' (HTTP ' + code + ')' : ''));
+        });
+      } else playNatively('hls.js is not available');
+    }
     </script>`, 'Following feed')
 }
